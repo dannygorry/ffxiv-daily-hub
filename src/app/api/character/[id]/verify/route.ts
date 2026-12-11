@@ -32,7 +32,7 @@ export async function POST(
     }
 
     // Update avatar and portrait from Lodestone while we're here
-    await supabase
+    const { error: updateError } = await supabase
       .from("characters")
       .update({
         verified: true,
@@ -40,6 +40,17 @@ export async function POST(
         avatar_url: detail.Character.Avatar,
       })
       .eq("id", id)
+
+    if (updateError) {
+      // Only one verified row per Lodestone ID (migration 018).
+      if (updateError.code === "23505") {
+        return NextResponse.json(
+          { error: "This character is already verified by another account." },
+          { status: 409 }
+        )
+      }
+      return NextResponse.json({ error: updateError.message }, { status: 500 })
+    }
 
     return NextResponse.json({ ok: true })
   } catch {

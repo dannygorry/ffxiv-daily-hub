@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
 import { randomBytes } from "crypto"
 
 export async function POST(req: NextRequest) {
@@ -18,18 +19,28 @@ export async function POST(req: NextRequest) {
 
   const verificationCode = "XIVHUB:" + randomBytes(6).toString("hex").toUpperCase()
 
-  // Check if this lodestone ID is already linked to another account
-  const { data: existing } = await supabase
+  // Several users may hold unverified claims on one character (migration 018);
+  // only a verified claim belongs to someone. RLS hides other users' rows, so
+  // this one read goes through the service role and returns no row data.
+  const { count: verifiedElsewhere, error: verifiedCheckError } = await createServiceClient()
     .from("characters")
-    .select("id, user_id, verified")
-    .eq("lodestone_id", lodestoneId)
-    .single()
-
-  if (existing && existing.user_id !== user.id) {
-    return NextResponse.json({ error: "This character is already linked to another account." }, { status: 409 })
+    .select("id", { count: "exact", head: true })
+    .eq("lodestone_id", lodestoneIdNum)
+    .eq("verified", true)
+    .neq("user_id", user.id)
+  if (verifiedCheckError) return NextResponse.json({ error: verifiedCheckError.message }, { status: 500 })
+  if (verifiedElsewhere) {
+    return NextResponse.json({ error: "This character is already verified by another account." }, { status: 409 })
   }
 
-  if (existing && existing.user_id === user.id) {
+  const { data: existing } = await supabase
+    .from("characters")
+    .select("id")
+    .eq("lodestone_id", lodestoneIdNum)
+    .eq("user_id", user.id)
+    .maybeSingle()
+
+  if (existing) {
     // Re-link if they already own it (maybe want to re-verify)
     const { data, error } = await supabase
       .from("characters")
@@ -66,8 +77,9 @@ export async function POST(req: NextRequest) {
     .single()
 
   if (error) {
+    // unique(user_id, lodestone_id): a second request from this user won the race.
     if (error.code === "23505") {
-      return NextResponse.json({ error: "This character is already linked to another account." }, { status: 409 })
+      return NextResponse.json({ error: "You have already linked this character." }, { status: 409 })
     }
     return NextResponse.json({ error: error.message }, { status: 500 })
   }

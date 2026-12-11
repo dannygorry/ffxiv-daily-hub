@@ -33,7 +33,9 @@ export async function POST(req: NextRequest) {
     }))
     const { error } = await supabase
       .from("checklist_state")
-      .upsert(rows, { onConflict: "character_id,item_id,reset_period" })
+      // ignoreDuplicates = ON CONFLICT DO NOTHING. checklist_state has no UPDATE
+      // policy, so a real upsert of already-completed items fails RLS.
+      .upsert(rows, { onConflict: "character_id,item_id,reset_period", ignoreDuplicates: true })
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   } else {
     const { error } = await supabase

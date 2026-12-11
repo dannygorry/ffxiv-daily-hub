@@ -1,4 +1,5 @@
 import webpush from "web-push"
+import type { PushSubscriptionRecord } from "./deliver"
 
 let vapidConfigured = false
 
@@ -13,12 +14,6 @@ function ensureVapid() {
     priv
   )
   vapidConfigured = true
-}
-
-export interface PushSubscriptionRecord {
-  endpoint: string
-  p256dh: string
-  auth: string
 }
 
 export async function sendPushNotification(

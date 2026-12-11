@@ -1,40 +1,47 @@
 import { NextRequest, NextResponse } from "next/server"
+import { parseAllowedImageUrl } from "@/lib/ffxiv/image-proxy-url"
 
-const ALLOWED_HOSTNAMES = [
-  "img2.finalfantasyxiv.com",
-  "img.finalfantasyxiv.com",
-  "lds-img.finalfantasyxiv.com",
-]
+// Lodestone portraits and icons are well under this; anything larger is not an image we want.
+const MAX_BYTES = 5 * 1024 * 1024
 
 export async function GET(req: NextRequest) {
-  const url = req.nextUrl.searchParams.get("url")
-  if (!url) return NextResponse.json({ error: "Missing url" }, { status: 400 })
+  const raw = req.nextUrl.searchParams.get("url")
+  if (!raw) return NextResponse.json({ error: "Missing url" }, { status: 400 })
 
-  let parsed: URL
+  const parsed = parseAllowedImageUrl(raw)
+  if (!parsed) {
+    return NextResponse.json({ error: "Forbidden url" }, { status: 403 })
+  }
+
+  let res: Response
   try {
-    parsed = new URL(url)
+    // redirect: "error" stops an allowed host from bouncing us to any other host.
+    res = await fetch(parsed.href, {
+      redirect: "error",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      },
+    })
   } catch {
-    return NextResponse.json({ error: "Invalid url" }, { status: 400 })
+    return NextResponse.json({ error: "Upstream error" }, { status: 502 })
   }
-
-  if (!ALLOWED_HOSTNAMES.includes(parsed.hostname)) {
-    return NextResponse.json({ error: "Forbidden hostname" }, { status: 403 })
-  }
-
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    },
-  })
 
   if (!res.ok) {
     return NextResponse.json({ error: "Upstream error" }, { status: res.status })
   }
 
+  const declaredLength = Number(res.headers.get("content-length") ?? 0)
+  if (declaredLength > MAX_BYTES) {
+    return NextResponse.json({ error: "Image too large" }, { status: 413 })
+  }
+
   const rawContentType = res.headers.get("content-type") ?? "image/jpeg"
   const contentType = rawContentType.startsWith("image/") ? rawContentType : "image/jpeg"
   const buffer = await res.arrayBuffer()
+  if (buffer.byteLength > MAX_BYTES) {
+    return NextResponse.json({ error: "Image too large" }, { status: 413 })
+  }
 
   return new NextResponse(buffer, {
     headers: {

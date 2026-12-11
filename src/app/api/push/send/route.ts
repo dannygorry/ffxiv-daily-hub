@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createClient } from "@/lib/supabase/server"
+import { createServiceClient } from "@/lib/supabase/service"
 import { sendPushNotification } from "@/lib/push/webpush"
+import { deliverToSubscriptions } from "@/lib/push/deliver"
 
 const MESSAGES: Record<string, { title: string; body: string }> = {
   mini_cactpot: {
@@ -34,7 +35,10 @@ export async function GET(req: NextRequest) {
   }
 
   const message = MESSAGES[type]
-  const supabase = await createClient()
+  // The cron call carries no user session, so the cookie client would run as
+  // `anon` and RLS would hide every row. Reading all users' preferences and
+  // subscriptions needs the service role.
+  const supabase = createServiceClient()
 
   const preferenceField = type as keyof typeof MESSAGES
 
@@ -56,14 +60,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ sent: 0 })
   }
 
-  const results = await Promise.allSettled(
-    subscriptions.map((sub) =>
-      sendPushNotification(sub, { ...message, url: "/dashboard" })
-    )
+  const { sent, failed, expiredEndpoints } = await deliverToSubscriptions(subscriptions, (sub) =>
+    sendPushNotification(sub, { ...message, url: "/dashboard" })
   )
 
-  const sent = results.filter((r) => r.status === "fulfilled").length
-  const failed = results.length - sent
+  // The push service says these browsers unsubscribed; stop sending to them.
+  let removed = 0
+  if (expiredEndpoints.length) {
+    const { error } = await supabase.from("push_subscriptions").delete().in("endpoint", expiredEndpoints)
+    if (error) console.error("[push] failed to remove expired subscriptions:", error.message)
+    else removed = expiredEndpoints.length
+  }
 
-  return NextResponse.json({ sent, failed })
+  return NextResponse.json({ sent, failed, removed })
 }

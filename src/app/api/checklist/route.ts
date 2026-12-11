@@ -22,12 +22,14 @@ export async function POST(req: NextRequest) {
   if (!character) return NextResponse.json({ error: "Character not found" }, { status: 404 })
 
   if (completed) {
+    // ignoreDuplicates = ON CONFLICT DO NOTHING. checklist_state has no UPDATE
+    // policy, so a real upsert of an already-completed item fails RLS.
     const { error } = await supabase.from("checklist_state").upsert({
       character_id: characterId,
       item_id: itemId,
       completed_at: new Date().toISOString(),
       reset_period: resetPeriod,
-    }, { onConflict: "character_id,item_id,reset_period" })
+    }, { onConflict: "character_id,item_id,reset_period", ignoreDuplicates: true })
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   } else {
     const { error } = await supabase

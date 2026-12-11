@@ -39,7 +39,8 @@ export async function POST(req: NextRequest) {
     endpoint,
     p256dh: keys.p256dh,
     auth: keys.auth,
-  })
+  // Without onConflict, upsert keys on `id` and a repeat endpoint hits unique(endpoint).
+  }, { onConflict: "endpoint" })
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ ok: true })
